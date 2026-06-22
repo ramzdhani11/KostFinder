@@ -58,6 +58,18 @@ class AuthService {
     return newUser;
   }
 
+  /// Reset password untuk email tertentu jika ada di DB.
+  /// Return true jika berhasil, false jika email tidak ditemukan.
+  Future<bool> resetPassword(String email, String newPassword) async {
+    final emailNormalized = email.trim().toLowerCase();
+    final user = await _db.getUserByEmail(emailNormalized);
+    if (user == null) return false;
+
+    user.password = DatabaseHelper.hashPassword(newPassword);
+    await _db.updateUser(user);
+    return true;
+  }
+
   /// Logout: hapus sesi dari SharedPreferences
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
