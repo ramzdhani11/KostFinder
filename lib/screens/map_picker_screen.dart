@@ -21,6 +21,7 @@ class MapPickerScreen extends StatefulWidget {
 
 class _MapPickerScreenState extends State<MapPickerScreen> {
   LatLng? _selectedLocation;
+  LatLng? _userDeviceLocation; // Menyimpan lokasi asli HP/Laptop
   final MapController _mapController = MapController();
   final TextEditingController _searchController = TextEditingController();
 
@@ -67,7 +68,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
       if (!mounted) return;
       final userLocation = LatLng(pos.latitude, pos.longitude);
-      setState(() => _currentMapCenter = userLocation);
+      setState(() {
+        _currentMapCenter = userLocation;
+        _userDeviceLocation = userLocation;
+      });
       if (_mapReady) {
         _mapController.move(userLocation, 15.0);
       }
@@ -87,19 +91,22 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
     setState(() => _isSearching = true);
     try {
-      // Buat viewbox sekitar 0.3 derajat (~30km) dari center peta saat ini
-      const double delta = 0.3;
-      final double left = _currentMapCenter.longitude - delta;
-      final double top = _currentMapCenter.latitude + delta;
-      final double right = _currentMapCenter.longitude + delta;
-      final double bottom = _currentMapCenter.latitude - delta;
+      // Gunakan lokasi perangkat asli jika ada, jika tidak pakai center map
+      final searchCenter = _userDeviceLocation ?? _currentMapCenter;
+
+      // Buat viewbox mencakup area kota/kabupaten sekitar (~22km)
+      const double delta = 0.2; 
+      final double left = searchCenter.longitude - delta;
+      final double top = searchCenter.latitude + delta;
+      final double right = searchCenter.longitude + delta;
+      final double bottom = searchCenter.latitude - delta;
 
       final uri = Uri.parse(
         'https://nominatim.openstreetmap.org/search'
         '?q=${Uri.encodeComponent(query)}'
-        '&format=json&limit=8&countrycodes=id'
+        '&format=json&limit=30&countrycodes=id'
         '&viewbox=$left,$top,$right,$bottom'
-        '&bounded=0' // 0 = prioritaskan area ini tapi tetap tampilkan hasil lain jika kosong
+        '&bounded=1' // 1 = SANGAT KETAT, hanya cari di dalam radius/kabupaten ini
         '&addressdetails=1',
       );
       final response = await http.get(uri, headers: {
@@ -122,18 +129,32 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         results.sort((a, b) {
           final distA = const Distance().as(
             LengthUnit.Meter,
-            _currentMapCenter,
+            searchCenter,
             LatLng(a['lat'], a['lon']),
           );
           final distB = const Distance().as(
             LengthUnit.Meter,
-            _currentMapCenter,
+            searchCenter,
             LatLng(b['lat'], b['lon']),
           );
           return distA.compareTo(distB);
         });
 
         setState(() => _searchResults = results);
+
+        if (results.isNotEmpty && _mapReady) {
+          final lats = results.map((r) => r['lat'] as double).toList();
+          final lons = results.map((r) => r['lon'] as double).toList();
+          
+          final bounds = LatLngBounds(
+            LatLng(lats.reduce((a, b) => a < b ? a : b), lons.reduce((a, b) => a < b ? a : b)),
+            LatLng(lats.reduce((a, b) => a > b ? a : b), lons.reduce((a, b) => a > b ? a : b)),
+          );
+          
+          _mapController.fitCamera(
+            CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.only(top: 150, left: 40, right: 40, bottom: 40)),
+          );
+        }
       }
     } catch (_) {
       // Gagal search -> abaikan
@@ -199,6 +220,46 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 userAgentPackageName: 'com.example.kostfinder',
               ),
               MapLayerHelper.buildAttribution(_currentMapLayer),
+              
+              if (_searchResults.isNotEmpty)
+                MarkerLayer(
+                  markers: _searchResults.map((result) {
+                    final point = LatLng(result['lat'], result['lon']);
+                    return Marker(
+                      point: point,
+                      width: 150,
+                      height: 70,
+                      alignment: Alignment.topCenter,
+                      child: GestureDetector(
+                        onTap: () => _selectSearchResult(result),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.blue[800]!.withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                result['display_name'].toString().split(',')[0],
+                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                            ),
+                            const Icon(
+                              Icons.location_on,
+                              color: Colors.blue,
+                              size: 35,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+
               if (_selectedLocation != null)
                 MarkerLayer(
                   markers: [

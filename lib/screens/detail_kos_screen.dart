@@ -543,13 +543,23 @@ class _DetailKosScreenState extends State<DetailKosScreen> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: hasCoords
-                    ? () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) =>
-                                EmbeddedMapScreen(kos: widget.kos),
-                          ),
-                        )
+                    ? () async {
+                        final lat = widget.kos.latitude;
+                        final lng = widget.kos.longitude;
+                        final url = Uri.parse(
+                            'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
+                        try {
+                          await launchUrl(url,
+                              mode: LaunchMode.externalApplication);
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text('Tidak dapat membuka Google Maps')),
+                            );
+                          }
+                        }
+                      }
                     : null,
                 icon: const Icon(Icons.map),
                 label: const Text('Buka Maps'),

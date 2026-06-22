@@ -17,7 +17,7 @@ import 'package:http/http.dart' as http;
 import '../models/kos_model.dart';
 import '../widgets/map_layer_switcher.dart';
 
-enum TravelMode { driving, walking, bicycle }
+enum TravelMode { driving, motorcycle, walking }
 
 class EmbeddedMapScreen extends StatefulWidget {
   final KosModel kos;
@@ -47,8 +47,7 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
   LatLng? _lastRouteOrigin;
 
   List<LatLng> get _displayRoute {
-    if (_routePoints.isEmpty || _userLocation == null) return _routePoints;
-    return [_userLocation!, ..._routePoints];
+    return _routePoints;
   }
 
   @override
@@ -153,9 +152,11 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
   Future<void> _fetchAllETAs() async {
     if (_userLocation == null || widget.kos.latitude == null || widget.kos.longitude == null) return;
     
+    // Kita kembalikan ke profil aslinya (driving untuk mobil, bike untuk motor, foot untuk pejalan kaki)
+    // agar rute bisa memotong lewat perumahan/gang kecil dan tidak muter jauh mencari jalan besar.
     final profiles = {
       TravelMode.driving: 'driving',
-      TravelMode.bicycle: 'bike',
+      TravelMode.motorcycle: 'bike',
       TravelMode.walking: 'foot',
     };
 
@@ -170,11 +171,23 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
         final response = await http.get(url).timeout(const Duration(seconds: 10));
         if (response.statusCode == 200) {
           final data = json.decode(response.body);
-          final duration = data['routes'][0]['duration'] as num;
-          final menit = (duration / 60).ceil();
+          final distance = data['routes'][0]['distance'] as num; // meters
+          
+          double menit = 0;
+          if (entry.key == TravelMode.driving) {
+            // Asumsi kecepatan rata-rata mobil di kota: 25 km/jam
+            menit = distance / (25000 / 60);
+          } else if (entry.key == TravelMode.motorcycle) {
+            // Asumsi kecepatan rata-rata motor di kota (bisa nyelip): 35 km/jam
+            menit = distance / (35000 / 60);
+          } else {
+            // Asumsi kecepatan jalan kaki: 5 km/jam
+            menit = distance / (5000 / 60);
+          }
+          
           if (mounted) {
             setState(() {
-              _etas[entry.key] = '$menit mnt';
+              _etas[entry.key] = '${menit.ceil()} mnt';
             });
           }
         }
@@ -193,9 +206,11 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
       });
     }
 
+    // Menggunakan profil yang sesuai agar motor bisa masuk gang/perumahan
+    // dan tidak disuruh muter jauh mengikuti jalan khusus mobil.
     final profile = _travelMode == TravelMode.driving
         ? 'driving'
-        : _travelMode == TravelMode.bicycle
+        : _travelMode == TravelMode.motorcycle
             ? 'bike'
             : 'foot';
 
@@ -214,7 +229,15 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
         final data = json.decode(response.body);
         final coords = data['routes'][0]['geometry']['coordinates'] as List;
         final distance = data['routes'][0]['distance'] as num;
-        final duration = data['routes'][0]['duration'] as num;
+        
+        double finalSeconds = 0;
+        if (_travelMode == TravelMode.driving) {
+          finalSeconds = distance / (25000 / 3600); // 25 km/h in m/s
+        } else if (_travelMode == TravelMode.motorcycle) {
+          finalSeconds = distance / (35000 / 3600); // 35 km/h in m/s
+        } else {
+          finalSeconds = distance / (5000 / 3600); // 5 km/h in m/s
+        }
 
         final points = coords
             .map<LatLng>((c) => LatLng(c[1].toDouble(), c[0].toDouble()))
@@ -226,7 +249,7 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
           _lastRouteOrigin = _userLocation;
           if (!silent) _isLoadingRoute = false;
         });
-        _setDistanceLabel(distance.toDouble(), duration.toDouble());
+        _setDistanceLabel(distance.toDouble(), finalSeconds);
         if (!silent) {
           _fitMapToRoute();
           _fetchAllETAs();
@@ -519,9 +542,9 @@ class _EmbeddedMapScreenState extends State<EmbeddedMapScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: _modeButton(
-                              icon: Icons.pedal_bike,
-                              label: 'Sepeda',
-                              mode: TravelMode.bicycle,
+                              icon: Icons.motorcycle,
+                              label: 'Motor',
+                              mode: TravelMode.motorcycle,
                             ),
                           ),
                           const SizedBox(width: 8),
